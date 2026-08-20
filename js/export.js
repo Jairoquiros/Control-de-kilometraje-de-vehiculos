@@ -72,7 +72,96 @@
     return undefined;
   }
 
-  function exportAll(data) {
+  // Etiquetas de los avisos "al momento de" un viaje o una recarga
+  // (distintas del estado actual de un conductor, ver stLbl más abajo).
+  function oilAlertLabel(level) {
+    return { ok: 'OK', '500': 'Aviso 500 km', '250': 'Aviso 250 km', vencido: 'VENCIDO' }[level] || '-';
+  }
+  function licenseAlertLabel(level) {
+    return { ok: 'OK', soon: 'Por vencer', urgent: 'Urgente', vencida: 'VENCIDA' }[level || ''] || '-';
+  }
+
+  function csvEscape(value) {
+    const s = value === undefined || value === null ? '' : String(value);
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function csvRow(cells) {
+    return cells.map(csvEscape).join(',') + '\r\n';
+  }
+
+  // Exportación de respaldo para cuando no se puede ofrecer un .xls
+  // (el visor de Artifacts solo permite descargar ciertas extensiones):
+  // un único CSV con las mismas secciones, que Excel/Sheets abren igual.
+  function buildCsv(data) {
+    const Util = U();
+    const Logic = window.App.Logic;
+    const cfg = data.config;
+    let out = '';
+
+    const oilSt = Logic.oilStatus(cfg);
+    const fuelSt = Logic.fuelStatus(cfg);
+    const avgCons = Logic.avgConsumption(data.trips);
+    const range = avgCons ? cfg.currentFuel * avgCons : null;
+    out += csvRow(['RESUMEN DEL VEHÍCULO']);
+    out += csvRow(['Vehículo', cfg.vehicleName || '(sin nombre)']);
+    out += csvRow(['Placa', cfg.plate || '-']);
+    out += csvRow(['Kilometraje actual', cfg.currentKm]);
+    out += csvRow(['Próximo cambio de aceite (km)', cfg.nextOilChangeKm]);
+    out += csvRow(['Km restantes para cambio de aceite', cfg.nextOilChangeKm - cfg.currentKm]);
+    out += csvRow(['Intervalo de cambio de aceite (km)', cfg.oilIntervalKm]);
+    out += csvRow(['Capacidad del tanque (L)', cfg.tankCapacity]);
+    out += csvRow(['Combustible actual (L)', cfg.currentFuel]);
+    out += csvRow(['% de tanque restante', Number((fuelSt.remainingFraction * 100).toFixed(1))]);
+    out += csvRow(['Rendimiento promedio (km/L)', avgCons != null ? Number(avgCons.toFixed(2)) : '']);
+    out += csvRow(['Autonomía estimada (km)', range != null ? Number(range.toFixed(0)) : '']);
+    out += csvRow(['Fecha de exportación', Util.formatDateTime(new Date().toISOString())]);
+    out += '\r\n';
+
+    out += csvRow(['HISTORIAL DE VIAJES']);
+    out += csvRow(['Fecha', 'Conductor', 'Km Inicial', 'Km Final', 'Km Recorridos', 'Combustible Inicial (L)',
+      'Combustible Final (L)', 'Combustible Consumido (L)', 'Rendimiento (km/L)', 'Combustible Restante (L)',
+      'Estado Aceite al Iniciar', 'Estado Licencia al Iniciar']);
+    [...data.trips].sort((a, b) => (a.dateISO < b.dateISO ? 1 : -1)).forEach((t) => {
+      out += csvRow([
+        Util.formatDate(t.dateISO), t.driverName || '', t.startKm, t.endKm, t.distance,
+        t.startFuel, t.endFuel, t.fuelConsumed,
+        t.consumption != null ? Number(t.consumption.toFixed(2)) : '',
+        t.fuelRemaining, oilAlertLabel(t.oilAlertAtStart), licenseAlertLabel(t.licenseAlertAtStart),
+      ]);
+    });
+    out += '\r\n';
+
+    out += csvRow(['RECARGAS DE COMBUSTIBLE']);
+    out += csvRow(['Fecha', 'Conductor', 'Combustible Antes (L)', 'Litros Añadidos', 'Ajustado al Máximo',
+      'Combustible Después (L)', 'Estado Aceite al Recargar', 'Estado Licencia al Recargar']);
+    [...data.fuelRefills].sort((a, b) => (a.dateISO < b.dateISO ? 1 : -1)).forEach((r) => {
+      out += csvRow([
+        Util.formatDate(r.dateISO), r.driverName || '', r.fuelBefore, r.amountAdded,
+        r.capped ? 'Sí' : 'No', r.fuelAfter, oilAlertLabel(r.oilAlertAtStart), licenseAlertLabel(r.licenseAlertAtStart),
+      ]);
+    });
+    out += '\r\n';
+
+    out += csvRow(['CONDUCTORES']);
+    out += csvRow(['Nombre', 'N° Licencia', 'Fecha Vencimiento', 'Días Restantes', 'Estado']);
+    data.drivers.forEach((d) => {
+      const days = Util.daysUntil(d.licenseExpiry);
+      const st = Logic.licenseStatus(d);
+      const stLbl = { ok: 'Vigente', soon: 'Por vencer', urgent: 'Urgente', vencida: 'VENCIDA' }[st.level] || '-';
+      out += csvRow([d.name, d.license || '', Util.formatDate(d.licenseExpiry), days == null ? '' : days, stLbl]);
+    });
+    out += '\r\n';
+
+    out += csvRow(['CAMBIOS DE ACEITE']);
+    out += csvRow(['Fecha', 'Kilometraje', 'Próximo Cambio Programado (km)', 'Nota']);
+    [...data.oilChanges].sort((a, b) => (a.dateISO < b.dateISO ? 1 : -1)).forEach((o) => {
+      out += csvRow([Util.formatDate(o.dateISO), o.km, o.km + cfg.oilIntervalKm, o.note || '']);
+    });
+
+    return out;
+  }
+
+  async function exportAll(data) {
     const Util = U();
     const Logic = window.App.Logic;
     const cfg = data.config;
@@ -84,8 +173,8 @@
       'Rendimiento (km/L)', 'Combustible Restante (L)', 'Estado Aceite al Iniciar', 'Estado Licencia al Iniciar',
     ].map((h) => cell(h, 'header')));
     const tripRows = [...data.trips].sort((a, b) => (a.dateISO < b.dateISO ? 1 : -1)).map((t) => {
-      const oilLbl = { ok: 'OK', '500': 'Aviso 500 km', '250': 'Aviso 250 km', vencido: 'VENCIDO' }[t.oilAlertAtStart] || '-';
-      const licLbl = { ok: 'OK', soon: 'Por vencer', urgent: 'Urgente', vencida: 'VENCIDA', '': '-' }[t.licenseAlertAtStart || ''] || '-';
+      const oilLbl = oilAlertLabel(t.oilAlertAtStart);
+      const licLbl = licenseAlertLabel(t.licenseAlertAtStart);
       return row([
         cell(Util.formatDate(t.dateISO)),
         cell(t.driverName || ''),
@@ -110,8 +199,8 @@
       'Combustible Después (L)', 'Estado Aceite al Recargar', 'Estado Licencia al Recargar',
     ].map((h) => cell(h, 'header')));
     const refillRows = [...data.fuelRefills].sort((a, b) => (a.dateISO < b.dateISO ? 1 : -1)).map((r) => {
-      const oilLbl = { ok: 'OK', '500': 'Aviso 500 km', '250': 'Aviso 250 km', vencido: 'VENCIDO' }[r.oilAlertAtStart] || '-';
-      const licLbl = { ok: 'OK', soon: 'Por vencer', urgent: 'Urgente', vencida: 'VENCIDA' }[r.licenseAlertAtStart || ''] || '-';
+      const oilLbl = oilAlertLabel(r.oilAlertAtStart);
+      const licLbl = licenseAlertLabel(r.licenseAlertAtStart);
       return row([
         cell(Util.formatDate(r.dateISO)),
         cell(r.driverName || ''),
@@ -174,8 +263,31 @@
     const sheetSummary = worksheet('Resumen del Vehículo', summaryRows, [260, 220]);
 
     const xml = buildWorkbook([sheetSummary, sheetTrips, sheetRefills, sheetDrivers, sheetOil]);
-    const fname = `control_kilometraje_${Util.todayISO()}.xls`;
-    downloadXml(fname, xml);
+    const xlsFname = `control_kilometraje_${Util.todayISO()}.xls`;
+
+    // Dentro de un Artifact publicado, la descarga directa por enlace no
+    // funciona: hay que ofrecerla a través de la capacidad "downloads" del
+    // visor, que solo admite ciertas extensiones (.xls no está permitida),
+    // así que ahí se exporta como .csv (se abre igual en Excel/Sheets).
+    const downloads = (window.claude && typeof window.claude.use === 'function')
+      ? await window.claude.use('downloads')
+      : null;
+
+    if (downloads) {
+      const csv = buildCsv(data);
+      const csvFname = `control_kilometraje_${Util.todayISO()}.csv`;
+      try {
+        await downloads.save({ filename: csvFname, data: csv });
+        return { ok: true, format: 'csv' };
+      } catch (err) {
+        const code = err && err.code;
+        if (code === 'declined') return { ok: false, code };
+        return { ok: false, code: code || 'error', message: (err && err.message) || 'No se pudo descargar.' };
+      }
+    }
+
+    downloadXml(xlsFname, xml);
+    return { ok: true, format: 'xls' };
   }
 
   window.App = window.App || {};

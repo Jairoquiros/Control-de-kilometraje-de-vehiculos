@@ -5,7 +5,7 @@
   const Logic = window.App.Logic;
   const Export = window.App.Export;
 
-  let DATA = Storage.load();
+  let DATA = Storage.defaultData(); // se reemplaza por los datos reales al arrancar (ver boot())
   let isAdmin = sessionStorage.getItem('ckv_admin_session') === '1';
   let view = 'dashboard';
   let modal = null;          // { type, ...params }
@@ -13,7 +13,24 @@
   let oilDangerSeenThisSession = false;
   let tripFeedback = null;   // resultado del último viaje guardado, para mostrarlo
 
-  function save() { Storage.save(DATA); }
+  // Guarda los cambios. Si la app corre en modo compartido (mismo link
+  // abierto desde varios dispositivos) y otro dispositivo guardó primero,
+  // trae la versión más reciente y avisa para que se repita el cambio.
+  async function save() {
+    const result = await Storage.save(DATA);
+    if (result.ok) return true;
+    if (result.conflict) {
+      Object.assign(DATA, result.latest);
+      alert('Otro dispositivo guardó cambios justo antes que tú. Se cargó la información más reciente — repite el cambio que acabas de hacer.');
+      return false;
+    }
+    if (result.readOnly) {
+      alert('No se pudo guardar: esta vista no tiene permiso de escritura sobre los datos compartidos.');
+      return false;
+    }
+    alert('No se pudo guardar el cambio (' + (result.message || 'sin conexión') + '). Verifica tu conexión e intenta de nuevo.');
+    return false;
+  }
   function esc(s) { return Util.escapeHtml(s); }
   function fv(id) { const e = document.getElementById(id); return e ? e.value : ''; }
   function fnum(id) { const v = parseFloat(fv(id)); return isNaN(v) ? 0 : v; }
@@ -51,6 +68,7 @@
         <div class="app-header-top">
           <div class="brand">🚗 <span>Control de Kilometraje</span>${cfg.vehicleName ? `<span class="brand-sub">${esc(cfg.vehicleName)}</span>` : ''}</div>
           <div class="header-actions">
+            <span class="icon-btn" style="cursor:default" title="${Storage.isShared() ? 'Los datos se guardan en un solo lugar: se ven igual desde cualquier dispositivo que abra este link.' : 'Los datos se guardan solo en este navegador/dispositivo.'}">${Storage.isShared() ? '🌐 Compartido' : '💾 Solo este dispositivo'}</span>
             <button class="icon-btn" title="Guía de uso" onclick="App.Actions.openHelp()">❓ Ayuda</button>
             ${isAdmin
               ? `<button class="icon-btn admin-on" title="Cerrar sesión de administrador" onclick="App.Actions.logoutAdmin()">👤 Administrador · Cerrar sesión</button>`
@@ -571,7 +589,7 @@
       const st = Logic.licenseStatus(d);
       box.innerHTML = `<div class="banner ${licenseBadgeClass(st.level)}">${Logic.licenseMessage(d)}</div>`;
     },
-    submitRefuel(ev) {
+    async submitRefuel(ev) {
       ev.preventDefault();
       const cfg = DATA.config;
       const amount = fnum('r-amount');
@@ -592,12 +610,14 @@
         amountRequested: amount, amountAdded: added, fuelBefore: before, fuelAfter: cfg.currentFuel, capped,
         oilAlertAtStart: oilAtStart, licenseAlertAtStart: licenseAtStart,
       });
-      save();
+      const ok = await save();
       modal = null;
       render();
-      alert(capped
-        ? `Se agregaron ${Util.fmtNum(added, 1)} L (el resto no cabía en el tanque). Combustible actual: ${Util.fmtNum(cfg.currentFuel, 1)} L de ${Util.fmtNum(cfg.tankCapacity, 0)} L.`
-        : `Se agregaron ${Util.fmtNum(added, 1)} L. Combustible actual: ${Util.fmtNum(cfg.currentFuel, 1)} L de ${Util.fmtNum(cfg.tankCapacity, 0)} L.`);
+      if (ok) {
+        alert(capped
+          ? `Se agregaron ${Util.fmtNum(added, 1)} L (el resto no cabía en el tanque). Combustible actual: ${Util.fmtNum(cfg.currentFuel, 1)} L de ${Util.fmtNum(cfg.tankCapacity, 0)} L.`
+          : `Se agregaron ${Util.fmtNum(added, 1)} L. Combustible actual: ${Util.fmtNum(cfg.currentFuel, 1)} L de ${Util.fmtNum(cfg.tankCapacity, 0)} L.`);
+      }
       return false;
     },
 
@@ -629,7 +649,7 @@
       box.innerHTML = `<div class="banner ${licenseBadgeClass(st.level)}">${Logic.licenseMessage(d)}</div>`;
     },
 
-    submitTripForm(ev) {
+    async submitTripForm(ev) {
       ev.preventDefault();
       const cfg = DATA.config;
       const driverId = fv('f-driver');
@@ -668,9 +688,9 @@
       DATA.trips.push(trip);
       cfg.currentKm = endKm;
       cfg.currentFuel = endFuel;
-      save();
+      const ok = await save();
 
-      tripFeedback = trip;
+      tripFeedback = ok ? trip : null;
       oilDangerSeenThisSession = false; // re-evaluar en el próximo viaje
       render();
       return false;
@@ -678,7 +698,7 @@
 
     editDriverPrompt(id) { editingDriverId = id; view = 'conductores'; render(); },
     cancelEditDriver() { editingDriverId = null; render(); },
-    submitDriverForm(ev) {
+    async submitDriverForm(ev) {
       ev.preventDefault();
       if (!isAdmin) return false;
       const name = fv('d-name').trim();
@@ -692,35 +712,35 @@
       } else {
         DATA.drivers.push({ id: Util.uid(), name, license, licenseExpiry: expiry });
       }
-      save();
+      await save();
       render();
       return false;
     },
-    deleteDriver(id) {
+    async deleteDriver(id) {
       if (!isAdmin) return;
       if (!confirm('¿Eliminar este conductor?')) return;
       DATA.drivers = DATA.drivers.filter((d) => d.id !== id);
-      save();
+      await save();
       render();
     },
 
-    deleteTrip(id) {
+    async deleteTrip(id) {
       if (!isAdmin) return;
       if (!confirm('¿Eliminar este viaje del historial?')) return;
       DATA.trips = DATA.trips.filter((t) => t.id !== id);
-      save();
+      await save();
       render();
     },
 
-    deleteFuelRefill(id) {
+    async deleteFuelRefill(id) {
       if (!isAdmin) return;
       if (!confirm('¿Eliminar esta recarga del historial?')) return;
       DATA.fuelRefills = DATA.fuelRefills.filter((r) => r.id !== id);
-      save();
+      await save();
       render();
     },
 
-    saveConfig(ev) {
+    async saveConfig(ev) {
       ev.preventDefault();
       if (!isAdmin) return false;
       const cfg = DATA.config;
@@ -733,13 +753,13 @@
       cfg.nextOilChangeKm = fnum('c-nextoil');
       cfg.fuelYellowPct = Util.clamp(fnum('c-yellow') / 100, 0, 1);
       cfg.fuelRedPct = Util.clamp(fnum('c-red') / 100, 0, 1);
-      save();
-      alert('Configuración guardada.');
+      const ok = await save();
+      if (ok) alert('Configuración guardada.');
       render();
       return false;
     },
 
-    registerOilChange(ev) {
+    async registerOilChange(ev) {
       ev.preventDefault();
       if (!isAdmin) return false;
       const km = fnum('o-km');
@@ -747,8 +767,8 @@
       DATA.oilChanges.push({ id: Util.uid(), dateISO: Util.todayISO(), km, note });
       DATA.config.nextOilChangeKm = km + DATA.config.oilIntervalKm;
       oilDangerSeenThisSession = false;
-      save();
-      alert('Cambio de aceite registrado. Próximo cambio en el km ' + DATA.config.nextOilChangeKm);
+      const ok = await save();
+      if (ok) alert('Cambio de aceite registrado. Próximo cambio en el km ' + DATA.config.nextOilChangeKm);
       render();
       return false;
     },
@@ -761,15 +781,18 @@
       const salt = Util.genSalt();
       DATA.config.adminSalt = salt;
       DATA.config.adminHash = await Util.hashPassword(p1, salt);
-      save();
-      alert('Contraseña de administrador actualizada.');
+      const ok = await save();
+      if (ok) alert('Contraseña de administrador actualizada.');
       render();
       return false;
     },
 
-    exportExcel() {
+    async exportExcel() {
       if (!isAdmin) return;
-      Export.exportAll(DATA);
+      const result = await Export.exportAll(DATA);
+      if (result && !result.ok && result.code !== 'declined') {
+        alert('No se pudo exportar (' + (result.message || result.code || 'error') + ').');
+      }
     },
 
     // ---- Asistente de primera vez ----
@@ -819,14 +842,15 @@
       return false;
     },
     wizardRemoveDriver(i) { wizard.driverDraft.splice(i, 1); render(); },
-    wizardFinish() {
+    async wizardFinish() {
       const cfg = DATA.config;
       Object.assign(cfg, wizard.vehicle);
       cfg.adminSalt = wizard.tempSalt;
       cfg.adminHash = wizard.tempHash;
       cfg.firstRunDone = true;
       DATA.drivers = DATA.drivers.concat(wizard.driverDraft);
-      save();
+      const ok = await save();
+      if (!ok) { render(); return; } // conflicto/error: se queda en el asistente para reintentar
       wizard = null;
       isAdmin = true; // quien configura queda con sesión de administrador activa
       sessionStorage.setItem('ckv_admin_session', '1');
@@ -839,5 +863,11 @@
   window.App = window.App || {};
   window.App.Actions = Actions;
 
-  document.addEventListener('DOMContentLoaded', render);
+  async function boot() {
+    const root = document.getElementById('app-root');
+    if (root) root.innerHTML = '<main class="container"><div class="card center-card"><p>Cargando datos…</p></div></main>';
+    DATA = await Storage.init();
+    render();
+  }
+  document.addEventListener('DOMContentLoaded', boot);
 })();
