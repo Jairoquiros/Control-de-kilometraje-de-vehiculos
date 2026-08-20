@@ -23,6 +23,8 @@
                      //  startFuel, endFuel, fuelConsumed, consumption, fuelRemaining,
                      //  oilAlertAtStart, licenseAlertAtStart}
       oilChanges: [], // {id, dateISO, km, note}
+      fuelRefills: [], // {id, dateISO, driverId, driverName, amountRequested, amountAdded,
+                        //  fuelBefore, fuelAfter, capped, oilAlertAtStart, licenseAlertAtStart}
     };
   }
 
@@ -37,6 +39,7 @@
         drivers: Array.isArray(parsed.drivers) ? parsed.drivers : [],
         trips: Array.isArray(parsed.trips) ? parsed.trips : [],
         oilChanges: Array.isArray(parsed.oilChanges) ? parsed.oilChanges : [],
+        fuelRefills: Array.isArray(parsed.fuelRefills) ? parsed.fuelRefills : [],
       };
     } catch (e) {
       console.error('No se pudieron leer los datos guardados, se usará una base vacía.', e);

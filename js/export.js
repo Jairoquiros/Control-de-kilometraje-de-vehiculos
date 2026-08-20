@@ -104,6 +104,28 @@
     const sheetTrips = worksheet('Historial de Viajes', [tripsHeader, ...tripRows],
       [90, 130, 80, 80, 90, 110, 100, 130, 110, 130, 140, 140]);
 
+    // --- Hoja: Recargas de Combustible ---
+    const refillsHeader = row([
+      'Fecha', 'Conductor', 'Combustible Antes (L)', 'Litros Añadidos', 'Ajustado al Máximo',
+      'Combustible Después (L)', 'Estado Aceite al Recargar', 'Estado Licencia al Recargar',
+    ].map((h) => cell(h, 'header')));
+    const refillRows = [...data.fuelRefills].sort((a, b) => (a.dateISO < b.dateISO ? 1 : -1)).map((r) => {
+      const oilLbl = { ok: 'OK', '500': 'Aviso 500 km', '250': 'Aviso 250 km', vencido: 'VENCIDO' }[r.oilAlertAtStart] || '-';
+      const licLbl = { ok: 'OK', soon: 'Por vencer', urgent: 'Urgente', vencida: 'VENCIDA' }[r.licenseAlertAtStart || ''] || '-';
+      return row([
+        cell(Util.formatDate(r.dateISO)),
+        cell(r.driverName || ''),
+        cell(r.fuelBefore),
+        cell(r.amountAdded),
+        cell(r.capped ? 'Sí' : 'No'),
+        cell(r.fuelAfter),
+        cell(oilLbl, oilStyle(r.oilAlertAtStart)),
+        cell(licLbl, licenseStyle(r.licenseAlertAtStart)),
+      ]);
+    });
+    const sheetRefills = worksheet('Recargas de Combustible', [refillsHeader, ...refillRows],
+      [90, 130, 130, 110, 120, 140, 150, 150]);
+
     // --- Hoja: Conductores ---
     const drvHeader = row(['Nombre', 'N° Licencia', 'Fecha Vencimiento', 'Días Restantes', 'Estado'].map((h) => cell(h, 'header')));
     const drvRows = data.drivers.map((d) => {
@@ -151,7 +173,7 @@
     ];
     const sheetSummary = worksheet('Resumen del Vehículo', summaryRows, [260, 220]);
 
-    const xml = buildWorkbook([sheetSummary, sheetTrips, sheetDrivers, sheetOil]);
+    const xml = buildWorkbook([sheetSummary, sheetTrips, sheetRefills, sheetDrivers, sheetOil]);
     const fname = `control_kilometraje_${Util.todayISO()}.xls`;
     downloadXml(fname, xml);
   }

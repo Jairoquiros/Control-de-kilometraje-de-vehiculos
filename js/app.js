@@ -121,6 +121,7 @@
           </div>
           <p>${Util.fmtNum(cfg.currentFuel, 1)} L de ${Util.fmtNum(cfg.tankCapacity, 0)} L (${(fuel.remainingFraction * 100).toFixed(0)}% restante)</p>
           <p class="muted">${range != null ? `Autonomía estimada: <strong>${Util.fmtNum(range, 0)} km</strong> con el combustible restante.` : 'Registra al menos un viaje para estimar la autonomía disponible.'}</p>
+          <button class="btn btn-secondary" onclick="App.Actions.openRefuelModal()">⛽ Recargar tanque</button>
         </div>
 
         <div class="card">
@@ -176,6 +177,7 @@
           <div class="fuel-bar-inner ${fuelBadgeClass(fuel.level)}" style="width:${(fuel.remainingFraction * 100).toFixed(0)}%"></div>
         </div>
         <p>Combustible disponible: <strong>${Util.fmtNum(cfg.currentFuel, 1)} L</strong> ${range != null ? `— puedes recorrer aproximadamente <strong>${Util.fmtNum(range, 0)} km</strong> más.` : '(aún no hay suficientes viajes para estimar la autonomía).'}</p>
+        <button class="btn btn-secondary" onclick="App.Actions.openRefuelModal()">⛽ Recargar tanque</button>
       </div>
 
       ${tripFeedback ? renderTripFeedback() : ''}
@@ -201,8 +203,9 @@
             <input type="number" id="f-startfuel" step="0.1" value="${cfg.currentFuel}" readonly>
           </label>
           <label>5. Combustible final (L)
-            <input type="number" id="f-endfuel" step="0.1" min="0" max="${cfg.currentFuel}" required placeholder="Ej: ${Math.max(0, cfg.currentFuel - 5)}">
+            <input type="number" id="f-endfuel" step="0.1" min="0" required placeholder="Ej: ${Math.max(0, cfg.currentFuel - 5)}">
           </label>
+          <p class="muted">Si llenaste el tanque durante o al terminar el viaje, ingresa el combustible que quedó después de recargar (puede ser mayor al inicial).</p>
           <button type="submit" class="btn btn-primary">Guardar viaje</button>
         </form>
       </div>
@@ -215,8 +218,13 @@
       <h2>✅ Viaje guardado</h2>
       <ul class="result-list">
         <li>6. Kilometraje recorrido: <strong>${Util.fmtNum(t.distance, 1)} km</strong></li>
-        <li>7. Combustible consumido: <strong>${Util.fmtNum(t.fuelConsumed, 1)} L</strong> (${Util.fmtNum(t.consumption, 2)} km/L)</li>
+        ${t.refueled
+          ? `<li>7. ⛽ Se recargó combustible: <strong>+${Util.fmtNum(t.fuelAdded, 1)} L</strong></li>`
+          : `<li>7. Combustible consumido: <strong>${Util.fmtNum(t.fuelConsumed, 1)} L</strong> (${Util.fmtNum(t.consumption, 2)} km/L)</li>`}
         <li>8. Combustible restante: <strong>${Util.fmtNum(t.fuelRemaining, 1)} L</strong></li>
+        ${t.capacityUpdated
+          ? `<li>ℹ️ El combustible final superó la capacidad del tanque registrada, así que se actualizó la capacidad del tanque a <strong>${Util.fmtNum(t.fuelRemaining, 1)} L</strong>.</li>`
+          : ''}
       </ul>
     </div>`;
   }
@@ -295,6 +303,21 @@
       </tr>`;
     }).join('');
 
+    const refills = [...DATA.fuelRefills].sort((a, b) => (a.dateISO < b.dateISO ? 1 : -1));
+    const refillRows = refills.map((r) => {
+      const licLevel = r.licenseAlertAtStart;
+      return `<tr>
+        <td>${Util.formatDate(r.dateISO)}</td>
+        <td>${r.driverName ? esc(r.driverName) : '<span class="muted">-</span>'}</td>
+        <td>${Util.fmtNum(r.fuelBefore, 1)} L</td>
+        <td>+${Util.fmtNum(r.amountAdded, 1)} L${r.capped ? ' <span class="muted">(ajustado al máximo)</span>' : ''}</td>
+        <td>${Util.fmtNum(r.fuelAfter, 1)} L</td>
+        <td><span class="badge ${oilBadgeClass(r.oilAlertAtStart)}">${r.oilAlertAtStart === 'vencido' ? 'VENCIDO' : r.oilAlertAtStart === 'ok' ? 'OK' : 'Aviso'}</span></td>
+        <td>${licLevel ? `<span class="badge ${licenseBadgeClass(licLevel)}">${licenseLabel(licLevel)}</span>` : '<span class="muted">-</span>'}</td>
+        ${isAdmin ? `<td><button class="btn-mini btn-danger" onclick="App.Actions.deleteFuelRefill('${r.id}')">🗑️</button></td>` : ''}
+      </tr>`;
+    }).join('');
+
     return `
       <div class="card">
         <div class="card-title-row">
@@ -305,6 +328,15 @@
         <div class="table-wrap"><table>
           <thead><tr><th>Fecha</th><th>Conductor</th><th>Km ini.</th><th>Km fin.</th><th>Recorrido</th><th>Consumido</th><th>Restante</th><th>Aceite</th>${isAdmin ? '<th></th>' : ''}</tr></thead>
           <tbody>${rows}</tbody>
+        </table></div>`}
+      </div>
+
+      <div class="card">
+        <h2>⛽ Historial de recargas de combustible</h2>
+        ${refills.length === 0 ? '<p class="muted">Aún no hay recargas registradas.</p>' : `
+        <div class="table-wrap"><table>
+          <thead><tr><th>Fecha</th><th>Conductor</th><th>Antes</th><th>Añadido</th><th>Después</th><th>Aviso aceite</th><th>Aviso licencia</th>${isAdmin ? '<th></th>' : ''}</tr></thead>
+          <tbody>${refillRows}</tbody>
         </table></div>`}
       </div>
     `;
@@ -362,6 +394,7 @@
     if (modal.type === 'help') return modalHelp();
     if (modal.type === 'adminLogin') return modalAdminLogin();
     if (modal.type === 'oilDanger') return modalOilDanger();
+    if (modal.type === 'refuel') return modalRefuel();
     return '';
   }
 
@@ -419,6 +452,35 @@
       </div>
     `;
     return modalShell('Alerta crítica', body, { closable: false });
+  }
+
+  function modalRefuel() {
+    const cfg = DATA.config;
+    const oil = Logic.oilStatus(cfg);
+    const driverOptions = DATA.drivers.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('');
+    const body = `
+      <p>Combustible actual: <strong>${Util.fmtNum(cfg.currentFuel, 1)} L</strong> de ${Util.fmtNum(cfg.tankCapacity, 0)} L.</p>
+      <div class="banner ${oilBadgeClass(oil.level)}">${Logic.oilMessage(oil)}</div>
+      <form onsubmit="return App.Actions.submitRefuel(event)">
+        ${DATA.drivers.length > 0 ? `
+        <label>Conductor (opcional)
+          <select id="r-driver" onchange="App.Actions.onRefuelDriverChange()">
+            <option value="">-- Sin especificar --</option>
+            ${driverOptions}
+          </select>
+        </label>
+        <div id="refuel-license-alert"></div>` : ''}
+        <label>Litros añadidos
+          <input type="number" id="r-amount" step="0.1" min="0.1" required placeholder="Ej: 20" autofocus>
+        </label>
+        <p class="muted">Se suman al combustible actual sin superar la capacidad del tanque (${Util.fmtNum(cfg.tankCapacity, 0)} L); si sobra, se ajusta al máximo. La recarga queda guardada en el Historial.</p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">Confirmar recarga</button>
+          <button type="button" class="btn btn-secondary" onclick="App.Actions.closeModal()">Cancelar</button>
+        </div>
+      </form>
+    `;
+    return modalShell('⛽ Recargar combustible', body);
   }
 
   function modalWizard() {
@@ -499,6 +561,46 @@
     closeModal() { modal = null; render(); },
     closeModalIfBackdrop(ev) { if (ev.target === ev.currentTarget) { modal = null; render(); } },
 
+    openRefuelModal() { modal = { type: 'refuel' }; render(); },
+    onRefuelDriverChange() {
+      const id = fv('r-driver');
+      const box = document.getElementById('refuel-license-alert');
+      if (!box) return;
+      const d = DATA.drivers.find((x) => x.id === id);
+      if (!d) { box.innerHTML = ''; return; }
+      const st = Logic.licenseStatus(d);
+      box.innerHTML = `<div class="banner ${licenseBadgeClass(st.level)}">${Logic.licenseMessage(d)}</div>`;
+    },
+    submitRefuel(ev) {
+      ev.preventDefault();
+      const cfg = DATA.config;
+      const amount = fnum('r-amount');
+      if (!(amount > 0)) { alert('Ingresa una cantidad de litros mayor a 0.'); return false; }
+
+      const driverId = fv('r-driver');
+      const driver = DATA.drivers.find((d) => d.id === driverId) || null;
+      const oilAtStart = Logic.oilStatus(cfg).level;
+      const licenseAtStart = driver ? Logic.licenseStatus(driver).level : null;
+
+      const before = cfg.currentFuel;
+      const capped = before + amount > cfg.tankCapacity;
+      cfg.currentFuel = Math.min(before + amount, cfg.tankCapacity);
+      const added = Number((cfg.currentFuel - before).toFixed(2));
+
+      DATA.fuelRefills.push({
+        id: Util.uid(), dateISO: Util.todayISO(), driverId: driver ? driver.id : null, driverName: driver ? driver.name : '',
+        amountRequested: amount, amountAdded: added, fuelBefore: before, fuelAfter: cfg.currentFuel, capped,
+        oilAlertAtStart: oilAtStart, licenseAlertAtStart: licenseAtStart,
+      });
+      save();
+      modal = null;
+      render();
+      alert(capped
+        ? `Se agregaron ${Util.fmtNum(added, 1)} L (el resto no cabía en el tanque). Combustible actual: ${Util.fmtNum(cfg.currentFuel, 1)} L de ${Util.fmtNum(cfg.tankCapacity, 0)} L.`
+        : `Se agregaron ${Util.fmtNum(added, 1)} L. Combustible actual: ${Util.fmtNum(cfg.currentFuel, 1)} L de ${Util.fmtNum(cfg.tankCapacity, 0)} L.`);
+      return false;
+    },
+
     openAdminLogin() { modal = { type: 'adminLogin' }; render(); },
     async submitAdminLogin(ev) {
       ev.preventDefault();
@@ -539,19 +641,28 @@
 
       if (!driver) { alert('Selecciona un conductor.'); return false; }
       if (endKm <= startKm) { alert('El kilometraje final debe ser mayor al inicial.'); return false; }
-      if (endFuel < 0 || endFuel > startFuel) { alert('El combustible final no puede ser mayor al inicial ni negativo.'); return false; }
+      if (endFuel < 0) { alert('El combustible final no puede ser negativo.'); return false; }
 
       const oilAtStart = Logic.oilStatus(cfg).level;
       const licenseAtStart = Logic.licenseStatus(driver).level;
 
       const distance = Number((endKm - startKm).toFixed(2));
-      const fuelConsumed = Number((startFuel - endFuel).toFixed(2));
+      const refueled = endFuel > startFuel;
+      // si se recargó combustible durante/al final del viaje, no hay un consumo negativo:
+      // se registra el litraje agregado y el consumo de esta etapa se toma como no disponible.
+      const fuelConsumed = refueled ? 0 : Number((startFuel - endFuel).toFixed(2));
+      const fuelAdded = refueled ? Number((endFuel - startFuel).toFixed(2)) : 0;
       const consumption = fuelConsumed > 0 ? distance / fuelConsumed : null;
+
+      // si al recargar el tanque terminó con más combustible del que la capacidad
+      // configurada permite, la capacidad registrada estaba desactualizada: se corrige.
+      const capacityUpdated = endFuel > cfg.tankCapacity;
+      if (capacityUpdated) cfg.tankCapacity = endFuel;
 
       const trip = {
         id: Util.uid(), dateISO: Util.todayISO(), driverId: driver.id, driverName: driver.name,
-        startKm, endKm, distance, startFuel, endFuel, fuelConsumed,
-        consumption, fuelRemaining: endFuel,
+        startKm, endKm, distance, startFuel, endFuel, fuelConsumed, refueled, fuelAdded,
+        consumption, fuelRemaining: endFuel, capacityUpdated,
         oilAlertAtStart: oilAtStart, licenseAlertAtStart: licenseAtStart,
       };
       DATA.trips.push(trip);
@@ -597,6 +708,14 @@
       if (!isAdmin) return;
       if (!confirm('¿Eliminar este viaje del historial?')) return;
       DATA.trips = DATA.trips.filter((t) => t.id !== id);
+      save();
+      render();
+    },
+
+    deleteFuelRefill(id) {
+      if (!isAdmin) return;
+      if (!confirm('¿Eliminar esta recarga del historial?')) return;
+      DATA.fuelRefills = DATA.fuelRefills.filter((r) => r.id !== id);
       save();
       render();
     },
